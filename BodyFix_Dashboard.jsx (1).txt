@@ -1,0 +1,995 @@
+import { useState, useCallback, useMemo } from "react";
+import * as XLSX from "xlsx";
+
+// ─── THEME ────────────────────────────────────────────────────────────────────
+const T = {
+  bg: "#0A0F1E",
+  surface: "#111827",
+  card: "#161D2F",
+  border: "#1E2A42",
+  accent: "#3B82F6",
+  accentGlow: "#3B82F620",
+  gold: "#F59E0B",
+  green: "#10B981",
+  red: "#EF4444",
+  purple: "#8B5CF6",
+  teal: "#14B8A6",
+  text: "#F1F5F9",
+  muted: "#64748B",
+  dim: "#334155",
+};
+
+const JOB_META = {
+  "Physical therapist": { color: "#3B82F6", icon: "🏥", short: "PT" },
+  Assistant:            { color: "#10B981", icon: "💆", short: "Asst" },
+  Secretary:            { color: "#F59E0B", icon: "📋", short: "Secr" },
+  Housekeeping:         { color: "#8B5CF6", icon: "🧹", short: "HK" },
+  "Nutrition doctor":   { color: "#14B8A6", icon: "🥗", short: "Nutr" },
+};
+
+const JOBS = Object.keys(JOB_META);
+
+// ─── STYLES ───────────────────────────────────────────────────────────────────
+const css = `
+  @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=IBM+Plex+Mono:wght@400;600&family=Tajawal:wght@400;500;700;800&display=swap');
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: ${T.bg}; color: ${T.text}; font-family: 'Tajawal', sans-serif; direction: rtl; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: ${T.bg}; }
+  ::-webkit-scrollbar-thumb { background: ${T.border}; border-radius: 3px; }
+
+  .app { min-height: 100vh; padding: 0; }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, #0D1B2E 0%, #111827 100%);
+    border-bottom: 1px solid ${T.border};
+    padding: 20px 32px;
+    display: flex; align-items: center; gap: 16px;
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(12px);
+  }
+  .header-logo {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(135deg, ${T.accent}, #6366F1);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; flex-shrink: 0;
+    box-shadow: 0 0 20px ${T.accentGlow};
+  }
+  .header-title { font-family: 'Syne', sans-serif; font-size: 22px; font-weight: 800; color: ${T.text}; }
+  .header-sub { font-size: 13px; color: ${T.muted}; margin-top: 2px; }
+  .header-spacer { flex: 1; }
+  .badge {
+    padding: 5px 14px; border-radius: 20px; font-size: 12px; font-weight: 700;
+    font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.5px;
+  }
+  .badge-blue { background: ${T.accentGlow}; color: ${T.accent}; border: 1px solid ${T.accent}40; }
+  .badge-green { background: #10B98115; color: ${T.green}; border: 1px solid ${T.green}40; }
+
+  /* Upload Zone */
+  .upload-zone {
+    margin: 40px auto; max-width: 900px; padding: 0 24px;
+  }
+  .upload-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 16px;
+  }
+  .upload-card {
+    background: ${T.card}; border: 1.5px dashed ${T.border}; border-radius: 16px;
+    padding: 24px 20px; text-align: center; cursor: pointer; transition: all 0.2s;
+    position: relative; overflow: hidden;
+  }
+  .upload-card:hover { border-color: ${T.accent}; background: ${T.accentGlow}; transform: translateY(-2px); }
+  .upload-card.done { border-color: ${T.green}40; border-style: solid; background: #10B98108; }
+  .upload-card.done:hover { border-color: ${T.green}; }
+  .upload-card.optional { opacity: 0.7; }
+  .upload-card input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .upload-icon { font-size: 32px; margin-bottom: 10px; }
+  .upload-label { font-size: 14px; font-weight: 700; color: ${T.text}; }
+  .upload-hint { font-size: 11px; color: ${T.muted}; margin-top: 4px; }
+  .upload-status { font-size: 11px; color: ${T.green}; margin-top: 6px; font-weight: 600; }
+
+  .run-btn {
+    width: 100%; padding: 16px; border-radius: 14px; border: none; cursor: pointer;
+    background: linear-gradient(135deg, ${T.accent}, #6366F1);
+    color: white; font-size: 16px; font-weight: 800; font-family: 'Tajawal', sans-serif;
+    transition: all 0.2s; letter-spacing: 0.5px;
+    box-shadow: 0 4px 24px ${T.accentGlow};
+  }
+  .run-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 32px ${T.accentGlow}; }
+  .run-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  /* Dashboard */
+  .dashboard { padding: 24px 32px; }
+
+  /* Summary Cards */
+  .summary-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 32px;
+  }
+  .stat-card {
+    background: ${T.card}; border: 1px solid ${T.border}; border-radius: 16px; padding: 20px 18px;
+    position: relative; overflow: hidden; transition: transform 0.2s;
+  }
+  .stat-card:hover { transform: translateY(-2px); }
+  .stat-card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent-color, ${T.accent});
+  }
+  .stat-icon { font-size: 26px; margin-bottom: 10px; }
+  .stat-value { font-size: 26px; font-weight: 800; font-family: 'IBM Plex Mono', monospace; color: var(--accent-color, ${T.accent}); }
+  .stat-label { font-size: 12px; color: ${T.muted}; margin-top: 4px; font-weight: 500; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 8px; margin-bottom: 24px; flex-wrap: wrap; }
+  .tab {
+    padding: 8px 20px; border-radius: 10px; border: 1px solid ${T.border};
+    background: ${T.card}; color: ${T.muted}; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.2s; font-family: 'Tajawal', sans-serif;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .tab:hover { color: ${T.text}; border-color: ${T.dim}; }
+  .tab.active { background: var(--tab-color, ${T.accent}); color: white; border-color: transparent; box-shadow: 0 0 16px var(--tab-color, ${T.accent})40; }
+  .tab-count { background: rgba(255,255,255,0.2); border-radius: 8px; padding: 1px 7px; font-size: 11px; }
+
+  /* Table */
+  .table-wrap { background: ${T.card}; border: 1px solid ${T.border}; border-radius: 16px; overflow: hidden; margin-bottom: 24px; }
+  .table-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid ${T.border}; }
+  .table-title { font-size: 15px; font-weight: 700; }
+  .table-container { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    padding: 12px 14px; text-align: right; color: ${T.muted}; font-weight: 600;
+    background: ${T.surface}; border-bottom: 1px solid ${T.border};
+    white-space: nowrap; font-size: 12px; letter-spacing: 0.3px;
+  }
+  td { padding: 12px 14px; border-bottom: 1px solid ${T.border}10; white-space: nowrap; }
+  tr:hover td { background: ${T.border}20; }
+  tr:last-child td { border-bottom: none; }
+
+  .emp-name { font-weight: 700; color: ${T.text}; }
+  .job-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 10px; border-radius: 8px; font-size: 11px; font-weight: 700;
+    background: var(--jb-bg); color: var(--jb-color);
+  }
+  .num { font-family: 'IBM Plex Mono', monospace; }
+  .num-pos { color: ${T.green}; font-weight: 700; }
+  .num-neg { color: ${T.red}; font-weight: 700; }
+  .num-gold { color: ${T.gold}; font-weight: 700; }
+  .grand-total { color: ${T.text}; font-size: 15px; font-weight: 800; background: ${T.accentGlow} !important; }
+
+  /* Attendance Sub-table */
+  .att-toggle { cursor: pointer; color: ${T.accent}; font-size: 11px; text-decoration: underline; }
+  .att-table { margin: 8px 14px 14px; background: ${T.surface}; border-radius: 10px; overflow: hidden; border: 1px solid ${T.border}; }
+  .att-table th { font-size: 11px; padding: 8px 10px; }
+  .att-table td { font-size: 11px; padding: 7px 10px; }
+
+  /* Download buttons */
+  .dl-btn {
+    padding: 8px 18px; border-radius: 10px; border: 1px solid;
+    font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.2s;
+    font-family: 'Tajawal', sans-serif; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .dl-btn-blue { background: ${T.accentGlow}; color: ${T.accent}; border-color: ${T.accent}40; }
+  .dl-btn-blue:hover { background: ${T.accent}; color: white; }
+  .dl-btn-green { background: #10B98110; color: ${T.green}; border-color: ${T.green}40; }
+  .dl-btn-green:hover { background: ${T.green}; color: white; }
+  .dl-btn-gold { background: #F59E0B10; color: ${T.gold}; border-color: ${T.gold}40; }
+  .dl-btn-gold:hover { background: ${T.gold}; color: white; }
+  .dl-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+
+  /* Progress bar */
+  .progress-wrap { background: ${T.dim}; border-radius: 99px; height: 6px; overflow: hidden; }
+  .progress-bar { height: 100%; border-radius: 99px; transition: width 0.6s ease; }
+
+  /* Empty */
+  .empty { text-align: center; padding: 60px 20px; color: ${T.muted}; }
+  .empty-icon { font-size: 48px; margin-bottom: 12px; }
+  .empty-text { font-size: 16px; }
+
+  /* Error */
+  .error-box { background: #EF444415; border: 1px solid ${T.red}40; border-radius: 12px; padding: 16px 20px; margin: 16px 0; color: ${T.red}; font-size: 13px; }
+
+  /* Loading */
+  .loading { text-align: center; padding: 80px 20px; }
+  .spinner {
+    width: 48px; height: 48px; border: 3px solid ${T.border};
+    border-top-color: ${T.accent}; border-radius: 50%;
+    animation: spin 0.8s linear infinite; margin: 0 auto 16px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Section header */
+  .sec-hdr {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 16px; margin-top: 28px;
+  }
+  .sec-hdr-line { flex: 1; height: 1px; background: ${T.border}; }
+  .sec-hdr-title { font-size: 12px; font-weight: 700; color: ${T.muted}; letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; }
+
+  /* Attendance summary card */
+  .att-card {
+    background: ${T.card}; border: 1px solid ${T.border}; border-radius: 14px;
+    padding: 16px 18px; margin-bottom: 12px;
+  }
+  .att-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px; }
+  .att-stat { text-align: center; }
+  .att-stat-v { font-size: 20px; font-weight: 800; font-family: 'IBM Plex Mono', monospace; }
+  .att-stat-l { font-size: 10px; color: ${T.muted}; margin-top: 2px; }
+
+  @media (max-width: 768px) {
+    .dashboard { padding: 16px; }
+    .header { padding: 14px 16px; }
+    .summary-grid { grid-template-columns: repeat(2, 1fr); }
+    .att-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+`;
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+const fmt = (n) => {
+  if (n === null || n === undefined || isNaN(n)) return "—";
+  return Number(n).toLocaleString("ar-EG", { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + " ج.م";
+};
+const fmtNum = (n) => {
+  if (n === null || n === undefined || isNaN(n)) return "—";
+  return Number(n).toLocaleString("ar-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+const ATT_NAME_MAP = {
+  Shorouk: "Sherouk",
+  "Mohammad Reda": "Mohamed Reda",
+  "Sara Hussein": "Sarah Hussein",
+  "Sarah Ahmad": "Sara Ahmad",
+  "Yasmin Mohamad": "Yasmin Mohammad",
+};
+
+function identifySheet(wb) {
+  // Employee file has Data_Entry sheet
+  if (wb.SheetNames.includes("Data_Entry")) return "employees";
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+  const flat = data
+    .slice(0, 4)
+    .flat()
+    .join(" ")
+    .toLowerCase();
+  if (flat.includes("وظيفة") || flat.includes("job")) return "employees";
+  if (flat.includes("حضور") || flat.includes("انصراف") || flat.includes("attendance")) return "attendance";
+  if (flat.includes("مطلوب") && flat.includes("منجز")) return "completion";
+  if ((flat.includes("ملحوظة") || flat.includes("ملحوظه")) && flat.includes("مواعيد")) return "doc_errors";
+  if (flat.includes("type") && flat.includes("doctor")) return "appointments";
+  return null;
+}
+
+function parseAttendance(wb) {
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+  return rows.filter((r) => /\d{4}-\d{2}-\d{2}/.test(String(r["التاريخ"] || "")));
+}
+
+function parseEmployees(wb) {
+  // Try Data_Entry sheet with header row detection
+  let sheet = wb.Sheets["Data_Entry"];
+  let rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+  if (!rows[0]?.Name && !rows[0]?.["الاسم"]) {
+    rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+    // Find header row
+    let hdrIdx = 0;
+    for (let i = 0; i < Math.min(5, rows.length); i++) {
+      const r = rows[i];
+      if (r.some((c) => String(c).includes("الاسم") || String(c) === "Name")) {
+        hdrIdx = i;
+        break;
+      }
+    }
+    const headers = rows[hdrIdx];
+    rows = rows.slice(hdrIdx + 1).map((r) => {
+      const obj = {};
+      headers.forEach((h, i) => (obj[String(h).trim()] = r[i] ?? ""));
+      return obj;
+    });
+  }
+  // Map Arabic/emoji headers
+  const COL_MAP = {
+    الاسم: "Name", "الراتب الأساسي": "Basic", الزيادة: "AnnualIncrease",
+    الوظيفة: "Job", الفرع: "Branch", الشفتات: "Shifts",
+    "ساعات/شفت": "ShiftHours", "OT_Days": "OT_Days",
+    "UT أيام": "UT_Days", "بونص أيام": "Bonus_Value",
+    "جزاء أيام": "Penalties_Value", قرض: "Loan",
+    "ورشة": "Workshop_Y_N", "تاريخ انضمام": "JoiningDate",
+  };
+  return rows
+    .map((r) => {
+      const out = { ...r };
+      Object.entries(COL_MAP).forEach(([ar, en]) => {
+        const key = Object.keys(r).find((k) =>
+          ar.length > 2 ? k.includes(ar) : k === ar
+        );
+        if (key && !out[en]) out[en] = r[key];
+      });
+      return out;
+    })
+    .filter((r) => r.Name && String(r.Name).trim() && String(r.Name).trim() !== "nan");
+}
+
+function parseCompletion(wb) {
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  let rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+  if (!rows[0]?.["اسم الدكتور"]) {
+    rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+    const hdrIdx = rows.findIndex((r) => r.some((c) => String(c).includes("اسم")));
+    const headers = rows[hdrIdx] || rows[0];
+    rows = rows.slice(hdrIdx + 1).map((r) => {
+      const obj = {};
+      headers.forEach((h, i) => (obj[String(h).trim().replace(/\n/g, "")] = r[i] ?? ""));
+      return obj;
+    });
+  }
+  const map = {};
+  rows.forEach((r) => {
+    const name = Object.entries(r).find(([k]) => k.includes("اسم"))?.[1];
+    const mat = Object.entries(r).find(([k]) => k.includes("مطلوب"))?.[1];
+    const mak = Object.entries(r).find(([k]) => k.includes("منجز"))?.[1];
+    if (name) map[String(name).trim()] = { mat: Number(mat) || 0, mak: Number(mak) || 0 };
+  });
+  return map;
+}
+
+function parseDocErrors(wb) {
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+  const errs = {};
+  rows.forEach((r) => {
+    const doc = String(r["اسم الدكتور"] || "").trim();
+    if (!doc) return;
+    if (!errs[doc]) errs[doc] = [];
+    errs[doc].push({
+      date: String(r["التاريخ"] || "").slice(0, 10),
+      patient: r["اسم المريض"],
+      note: r["الملحوظة"] || r["ملحوظة"] || "",
+      apts: r["عدد المواعيد"],
+      ops: r["عدد العمليات"],
+    });
+  });
+  return errs;
+}
+
+// ─── PAYROLL CALC ─────────────────────────────────────────────────────────────
+const OT_MULT = {
+  "Physical therapist": 1.0, "Nutrition doctor": 1.0,
+  Assistant: 1.5, Secretary: 1.5, Housekeeping: 1.5,
+};
+
+function calcEmployee(emp, attRows, fcMap, docErrMap) {
+  const name = String(emp.Name || "").trim();
+  const job = String(emp.Job || "Physical therapist").trim();
+  const basic = Number(emp.Basic) || 0;
+  const annual = Number(emp.AnnualIncrease) || 0;
+  const newBasic = basic + annual;
+  const shifts = Number(emp.Shifts) || 22;
+  const shiftHrs = Number(emp.ShiftHours) || 7;
+
+  // Attendance
+  const REV = Object.fromEntries(Object.entries(ATT_NAME_MAP).map(([k, v]) => [v, k]));
+  const attName = REV[name] || name;
+  const myAtt = attRows.filter(
+    (r) => String(r["الاسم"]) === name || String(r["الاسم"]) === attName
+  );
+  const attDays = myAtt.length;
+
+  // Delays & OT
+  let delayCount = 0, totalExtraMin = 0;
+  const attDetail = myAtt.map((r) => {
+    let delayMin = 0, extraMin = 0;
+    try {
+      const arrRaw = r["وقت الحضور"];
+      const leaveRaw = r["وقت الانصراف"];
+      const schedRaw = r["الموعد الرسمي"];
+      const hrsReq = Number(r["الساعات المطلوبة"]) || shiftHrs;
+      const toFrac = (t) => {
+        if (typeof t === "number") return t;
+        if (typeof t === "string" && t.includes(":")) {
+          const [h, m, s] = t.split(":").map(Number);
+          return (h * 3600 + m * 60 + (s || 0)) / 86400;
+        }
+        return null;
+      };
+      const arr = toFrac(arrRaw);
+      const leave = toFrac(leaveRaw);
+      let sched = null;
+      if (schedRaw) {
+        const parts = String(schedRaw).split(":");
+        sched = (parseInt(parts[0]) * 60 + parseInt(parts[1] || 0)) / 1440;
+      }
+      if (arr != null && sched != null) {
+        delayMin = Math.max(0, (arr - sched) * 1440);
+      }
+      if (leave != null && sched != null) {
+        extraMin = Math.max(0, (leave - (sched + hrsReq / 24)) * 1440);
+        if (extraMin >= 600) extraMin = 0;
+      }
+    } catch {}
+    if (delayMin > 10) delayCount++;
+    totalExtraMin += extraMin;
+    const mult = OT_MULT[job] || 1.0;
+    return {
+      date: String(r["التاريخ"] || "").slice(0, 10),
+      branch: r["الفرع"] || "",
+      arrival: r["وقت الحضور"],
+      leave: r["وقت الانصراف"],
+      delayMin: Math.round(delayMin * 10) / 10,
+      extraMin: Math.round(extraMin * 10) / 10,
+      late: delayMin > 10,
+    };
+  });
+  const mult = OT_MULT[job] || 1.0;
+  const otAuto = shiftHrs > 0 ? (totalExtraMin / 60) * mult / shiftHrs : 0;
+  const otDays = Number(emp.OT_Days) || otAuto;
+  const utDays = Number(emp.UT_Days) || 0;
+  const bonusDays = Number(emp.Bonus_Value) || 0;
+  const penDays = Number(emp.Penalties_Value) || 0;
+  const loan = Number(emp.Loan) || 0;
+  const workshop = String(emp.Workshop_Y_N || "N").trim().toUpperCase() === "Y";
+
+  // Costs
+  const shiftCost = shifts > 0 ? newBasic / shifts : 0;
+  const hourCost = shiftHrs > 0 ? shiftCost / shiftHrs : 0;
+  const extraHrsMan = otAuto;
+  const otMonthly = hourCost * extraHrsMan * shifts;
+  const sec01 = newBasic + otMonthly;
+  const sec04 = otDays * shiftCost + bonusDays * shiftCost - utDays * shiftCost - penDays * shiftCost - loan;
+
+  // Sessions (from employee file — fallback since no apt file)
+  const physio = Number(emp.PhysioTotal || emp.Physio || 0);
+  const recovery = Number(emp.Recovery || 0);
+  const hejama = Number(emp.Hejama || 0);
+  const shock1 = Number(emp.Shock1 || 0);
+  const shock2 = Number(emp.Shock2 || 0);
+  const priv = Number(emp.Private || 0);
+  const reass = Number(emp.Reassessment || 0);
+  const assess = Number(emp.Assessment || 0);
+  const tecar = Number(emp.Tecar || 0);
+
+  // PT Sec02
+  const physioB = physio <= 40 ? 0 : physio <= 70 ? (physio - 40) * 20 : 600 + (physio - 70) * 30;
+  const recovB = recovery * 50;
+  const hejB = hejama * 40;
+  const sh1B = shock1 * 20;
+  const sh2B = shock2 * 50;
+  const privB = priv * 400;
+  const reassB = reass * 20;
+  const assessB = assess * 30;
+  const tecarB = tecar * 50;
+  const sec02PT = physioB + recovB + hejB + sh1B + sh2B + privB + reassB + assessB + tecarB;
+  const commitBPT = attDays >= shifts && delayCount <= 2 ? 200 : 0;
+  const workshopB = workshop ? 200 : 0;
+  const sec03PT = commitBPT + workshopB;
+  const grandPT = sec01 + sec02PT + sec03PT + sec04;
+
+  // Assistant Sec02 & 03
+  const cavit = Number(emp.Cavit || 0);
+  const rf = Number(emp.RF || 0);
+  const excilis = Number(emp.Excilis || 0);
+  const cryo = Number(emp.Cryo || 0);
+  const cryoAir = Number(emp.CryoAir || 0);
+  const blade = Number(emp.Blade || 0);
+  const doVal = Number(emp.DO || 0);
+  const enaya = Number(emp.Enaya || 0);
+  const asstSessB = cavit * 10 + rf * 5 + excilis * 10 + cryo * 5 + cryoAir * 10 + blade * 5 + doVal * 10 + enaya * 10;
+  const commKPI_A = attDays >= shifts && delayCount <= 2 ? 280 : 0;
+  const hygPC = Number(emp.HygPC) || 1;
+  const eqPC = Number(emp.EqPC) || 1;
+  const roomPC = Number(emp.RoomPC) || 1;
+  const hygKPI = hygPC * 120;
+  const eqKPI = eqPC * 200;
+  const roomKPI = roomPC * 200;
+  const kpiTotalA = commKPI_A + hygKPI + eqKPI + roomKPI;
+  const salesA = Number(emp.SalesAmt_A) || 0;
+  const salesBA = salesA * 0.03;
+  const grandAsst = sec01 + asstSessB + kpiTotalA + sec04 + salesBA;
+
+  // Secretary Sec02 (simplified — show which branch)
+  const branch = String(emp.Branch || "").trim();
+  const salesS = Number(emp.SalesAmt_S) || 0;
+  const salesBS = salesS * 0.03;
+  const kpiResp = Number(emp.KPI_resp) || 1;
+  const kpiTime = Number(emp.KPI_time) || 1;
+  const kpiRes = Number(emp.KPI_res) || 1;
+  const kpiRev = Number(emp.KPI_rev) || 0;
+  const kpiEff = (kpiResp * 0.4 + kpiTime * 0.4 + kpiRes * 0.2) * 300;
+  const kpiRevB = kpiRev * basic;
+  const kpiCommS = attDays >= shifts && delayCount <= 2 ? 300 : 0;
+  const sec03Secr = kpiCommS + kpiEff + kpiRevB;
+  // Sec02 Secr — targets (simplified: sum of achieved bonuses)
+  let sec02Secr = 0;
+  const HARAM_SVCS = ["H1", "H2", "H3", "H4", "H5"];
+  const HARAM_BONS = [200, 300, 300, 200, 200];
+  const DOKKI_SVCS = ["D1", "D2", "D3", "D4"];
+  if (branch === "الهرم") {
+    HARAM_SVCS.forEach((k, i) => {
+      const curr = Number(emp[`${k}_curr`]) || 0;
+      const ach = Number(emp[`${k}_ach`]) || 0;
+      if (curr > 0 && ach / curr >= 0.9) sec02Secr += HARAM_BONS[i];
+    });
+  } else {
+    DOKKI_SVCS.forEach((k) => {
+      const curr = Number(emp[`${k}_curr`]) || 0;
+      const ach = Number(emp[`${k}_ach`]) || 0;
+      if (curr > 0 && ach / curr >= 0.9) sec02Secr += 300;
+    });
+  }
+  const grandSecr = sec01 + sec02Secr + sec03Secr + sec04 + salesBS;
+
+  // Housekeeping
+  const commitBC = attDays >= shifts && delayCount <= 2 ? 500 : 0;
+  const cleanSched = Number(emp.CleanSched) || 1;
+  const cleanSchedB = cleanSched * 1200;
+  const sec03Clean = commitBC + cleanSchedB;
+  const salesC = Number(emp.SalesAmt_C) || 0;
+  const salesBC = salesC * 0.03;
+  const grandClean = sec01 + sec03Clean + sec04 + salesBC;
+
+  // Nutrition
+  const nutrProfit = Number(emp.NutrProfit) || 0;
+  const nutrPct = Number(emp.NutrPct) || 0;
+  const nutrBonus = nutrProfit * nutrPct;
+  const salesN = Number(emp.SalesAmt_N) || 0;
+  const salesBN = salesN * 0.03;
+  const grandNutr = sec01 + nutrBonus + sec04 + salesBN;
+
+  const grandMap = {
+    "Physical therapist": grandPT,
+    Assistant: grandAsst,
+    Secretary: grandSecr,
+    Housekeeping: grandClean,
+    "Nutrition doctor": grandNutr,
+  };
+  const grand = grandMap[job] || grandPT;
+
+  // Files
+  const fc = fcMap[name] || { mat: Number(emp.FileMatlouba) || 0, mak: Number(emp.FileMaktamela) || 0 };
+
+  // Doc errors
+  const docErrs = docErrMap[name] || [];
+
+  // Commitment note
+  const commNote =
+    attDays >= shifts && delayCount <= 2
+      ? "✓ مستوفي الشروط"
+      : `الغياب: ${Math.max(0, shifts - attDays)} | التأخير: ${delayCount}`;
+
+  return {
+    name, job, branch, basic, annual, newBasic, shifts, shiftHrs,
+    shiftCost, hourCost, otAuto, otDays, utDays, bonusDays, penDays,
+    loan, workshop, workshopB, attDays, delayCount, attDetail,
+    sec01, sec02PT, sec03PT, sec04, grandPT,
+    asstSessB, kpiTotalA, salesBA, grandAsst,
+    sec02Secr, sec03Secr, salesBS, grandSecr,
+    sec03Clean, salesBC, grandClean,
+    nutrBonus, salesBN, grandNutr,
+    grand, commNote, fc, docErrs,
+    joiningDate: emp.JoiningDate,
+    sessions: { physio, recovery, hejama, shock1, shock2, priv, reass, assess, tecar },
+    kpi: { hygPC, eqPC, roomPC, cavit, rf, excilis, cryo, cryoAir, blade, doVal, enaya },
+    secrTargets: { branch, haram: HARAM_SVCS.map((k) => ({ curr: Number(emp[`${k}_curr`])||0, ach: Number(emp[`${k}_ach`])||0 })), dokki: DOKKI_SVCS.map((k) => ({ curr: Number(emp[`${k}_curr`])||0, ach: Number(emp[`${k}_ach`])||0 })) },
+  };
+}
+
+// ─── EXPORT ───────────────────────────────────────────────────────────────────
+function exportToExcel(employees) {
+  const wb = XLSX.utils.book_new();
+
+  // Summary sheet
+  const summaryData = [
+    ["الاسم", "الوظيفة", "الفرع", "الراتب الأساسي", "الزيادة", "الراتب الجديد", "أيام الحضور", "تأخير>10", "OT أيام", "Sec01", "المستحق الإجمالي"],
+    ...employees.map((e) => [
+      e.name, e.job, e.branch, e.basic, e.annual, e.newBasic,
+      e.attDays, e.delayCount, e.otDays.toFixed(2),
+      e.sec01.toFixed(2), e.grand.toFixed(2),
+    ]),
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryData), "ملخص الرواتب");
+
+  // Per-job sheets
+  JOBS.forEach((job) => {
+    const emps = employees.filter((e) => e.job === job);
+    if (!emps.length) return;
+    const rows = [
+      ["الاسم", "الراتب الأساسي", "الزيادة", "الراتب الجديد", "Sec01", "Sec02", "Sec03", "Sec04", "الإجمالي"],
+      ...emps.map((e) => {
+        const sec2Map = { "Physical therapist": e.sec02PT, Assistant: e.asstSessB, Secretary: e.sec02Secr, Housekeeping: 0, "Nutrition doctor": e.nutrBonus };
+        const sec3Map = { "Physical therapist": e.sec03PT, Assistant: e.kpiTotalA, Secretary: e.sec03Secr, Housekeeping: e.sec03Clean, "Nutrition doctor": 0 };
+        return [e.name, e.basic, e.annual, e.newBasic, e.sec01.toFixed(2), (sec2Map[e.job]||0).toFixed(2), (sec3Map[e.job]||0).toFixed(2), e.sec04.toFixed(2), e.grand.toFixed(2)];
+      }),
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), JOB_META[job].short);
+  });
+
+  // Attendance sheet
+  const attRows = [["الاسم", "التاريخ", "الفرع", "وقت الحضور", "وقت الانصراف", "تأخير(دق)", "إضافي(دق)", "تأخير>10؟"]];
+  employees.forEach((e) => {
+    e.attDetail.forEach((a) => {
+      attRows.push([e.name, a.date, a.branch, a.arrival, a.leave, a.delayMin, a.extraMin, a.late ? "نعم" : "لا"]);
+    });
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(attRows), "تفاصيل الحضور");
+
+  XLSX.writeFile(wb, "BodyFix_Payroll_Dashboard.xlsx");
+}
+
+function exportSingleEmployee(emp) {
+  const wb = XLSX.utils.book_new();
+  const rows = [
+    ["البيان", "القيمة", "الملاحظة"],
+    ["الاسم", emp.name, ""],
+    ["الوظيفة", emp.job, ""],
+    ["الفرع", emp.branch, ""],
+    ["---SECTION 01---", "", ""],
+    ["الراتب الأساسي", emp.basic, ""],
+    ["الزيادة السنوية", emp.annual, ""],
+    ["الراتب الجديد", emp.newBasic, "Basic + Annual"],
+    ["الشفتات", emp.shifts, ""],
+    ["تكلفة الشفت", emp.shiftCost.toFixed(2), ""],
+    ["تكلفة الساعة", emp.hourCost.toFixed(2), ""],
+    ["OT تلقائي (أيام)", emp.otAuto.toFixed(2), "من البصمة"],
+    ["إجمالي Section 01", emp.sec01.toFixed(2), ""],
+    ["---SECTION 04---", "", ""],
+    ["OT أيام", emp.otDays.toFixed(2), ""],
+    ["بونص أيام", emp.bonusDays, ""],
+    ["UT أيام", emp.utDays, ""],
+    ["جزاء أيام", emp.penDays, ""],
+    ["قرض", emp.loan, ""],
+    ["إجمالي Section 04", emp.sec04.toFixed(2), ""],
+    ["---GRAND TOTAL---", emp.grand.toFixed(2), ""],
+    ["---حضور---", "", ""],
+    ["أيام الحضور", emp.attDays, `من ${emp.shifts} شفت`],
+    ["مرات التأخير>10", emp.delayCount, ""],
+    ["ملاحظة الالتزام", emp.commNote, ""],
+    ["---ملفات---", "", ""],
+    ["الملفات المطلوبة", emp.fc.mat, ""],
+    ["الملفات المنجزة", emp.fc.mak, ""],
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "قسيمة الراتب");
+  if (emp.attDetail.length) {
+    const attRows = [["التاريخ", "الفرع", "وقت الحضور", "وقت الانصراف", "تأخير(دق)", "إضافي(دق)", "تأخير>10"]];
+    emp.attDetail.forEach((a) => attRows.push([a.date, a.branch, a.arrival, a.leave, a.delayMin, a.extraMin, a.late ? "نعم" : "لا"]));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(attRows), "تفاصيل الحضور");
+  }
+  XLSX.writeFile(wb, `PaySlip_${emp.name.replace(/\s/g, "_")}.xlsx`);
+}
+
+// ─── COMPONENTS ───────────────────────────────────────────────────────────────
+function AttRow({ emp, expanded, toggle }) {
+  return (
+    <>
+      <tr>
+        <td>{emp.name ? emp.name.split(" ").slice(0, 2).join(" ") : "—"}</td>
+        <td>
+          <span className="job-badge" style={{ "--jb-bg": JOB_META[emp.job]?.color + "20", "--jb-color": JOB_META[emp.job]?.color }}>
+            {JOB_META[emp.job]?.icon} {JOB_META[emp.job]?.short}
+          </span>
+        </td>
+        <td className="num">{emp.attDays} / {emp.shifts}</td>
+        <td className={`num ${emp.delayCount > 2 ? "num-neg" : "num-pos"}`}>{emp.delayCount}</td>
+        <td className="num num-pos">{emp.otDays.toFixed(1)}</td>
+        <td className={`num ${emp.sec04 < 0 ? "num-neg" : "num-pos"}`}>{fmt(emp.sec04)}</td>
+        <td className="num num-gold grand-total">{fmt(emp.grand)}</td>
+        <td>
+          <span className="att-toggle" onClick={() => toggle(emp.name)}>
+            {expanded ? "▲ إخفاء" : "▼ حضور"}
+          </span>
+        </td>
+      </tr>
+      {expanded && (
+        <tr>
+          <td colSpan={8} style={{ padding: 0 }}>
+            <div className="att-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>التاريخ</th><th>الفرع</th><th>حضور</th><th>انصراف</th>
+                    <th>تأخير(دق)</th><th>إضافي(دق)</th><th>>10؟</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {emp.attDetail.map((a, i) => (
+                    <tr key={i}>
+                      <td className="num">{a.date}</td>
+                      <td>{a.branch}</td>
+                      <td className="num">{typeof a.arrival === "number" ? new Date(a.arrival * 86400000).toISOString().substr(11, 5) : String(a.arrival || "—")}</td>
+                      <td className="num">{typeof a.leave === "number" ? new Date(a.leave * 86400000).toISOString().substr(11, 5) : String(a.leave || "—")}</td>
+                      <td className={`num ${a.delayMin > 10 ? "num-neg" : ""}`}>{a.delayMin}</td>
+                      <td className="num num-pos">{a.extraMin}</td>
+                      <td>{a.late ? "⚠️" : "✓"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function JobTable({ employees, job, expandedRows, toggleRow }) {
+  const emps = employees.filter((e) => e.job === job);
+  const meta = JOB_META[job];
+  if (!emps.length) return <div className="empty"><div className="empty-icon">{meta.icon}</div><div className="empty-text">لا يوجد موظفون في هذا القسم</div></div>;
+
+  return (
+    <div className="table-wrap">
+      <div className="table-header">
+        <span className="table-title">{meta.icon} {job} — {emps.length} موظف</span>
+        <button className="dl-btn dl-btn-blue" onClick={() => exportToExcel(emps)}>⬇ تحميل هذا القسم</button>
+      </div>
+      <div className="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>الاسم</th><th>الوظيفة</th><th>حضور/شفتات</th>
+              <th>تأخير>10</th><th>OT أيام</th>
+              <th>Sec04 (إضافات−خصومات)</th><th>الإجمالي</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {emps.map((emp) => (
+              <AttRow key={emp.name} emp={emp} expanded={expandedRows.has(emp.name)} toggle={toggleRow} />
+            ))}
+            <tr>
+              <td colSpan={6} style={{ textAlign: "left", color: T.muted, fontSize: 12 }}>إجمالي القسم</td>
+              <td className="num num-gold grand-total">{fmt(emps.reduce((s, e) => s + e.grand, 0))}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function App() {
+  const [files, setFiles] = useState({ employees: null, attendance: null, completion: null, doc_errors: null });
+  const [fileNames, setFileNames] = useState({});
+  const [employees, setEmployees] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState("all");
+  const [expandedRows, setExpandedRows] = useState(new Set());
+
+  const handleFile = useCallback((key) => (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    setFiles((prev) => ({ ...prev, [key]: f }));
+    setFileNames((prev) => ({ ...prev, [key]: f.name }));
+  }, []);
+
+  const canRun = files.employees && files.attendance && files.completion && files.doc_errors;
+
+  const readWb = (f) =>
+    new Promise((res, rej) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const wb = XLSX.read(e.target.result, { type: "array", cellDates: true });
+          res(wb);
+        } catch (err) { rej(err); }
+      };
+      reader.onerror = rej;
+      reader.readAsArrayBuffer(f);
+    });
+
+  const run = async () => {
+    setLoading(true); setError(null);
+    try {
+      const [empWb, attWb, fcWb, docWb] = await Promise.all([
+        readWb(files.employees), readWb(files.attendance),
+        readWb(files.completion), readWb(files.doc_errors),
+      ]);
+      const empData = parseEmployees(empWb);
+      const attData = parseAttendance(attWb);
+      const fcMap = parseCompletion(fcWb);
+      const docErrMap = parseDocErrors(docWb);
+      const result = empData.map((emp) => calcEmployee(emp, attData, fcMap, docErrMap));
+      setEmployees(result);
+      setActiveTab("all");
+    } catch (err) {
+      setError("خطأ أثناء معالجة الملفات: " + err.message);
+    }
+    setLoading(false);
+  };
+
+  const toggleRow = useCallback((name) => {
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      next.has(name) ? next.delete(name) : next.add(name);
+      return next;
+    });
+  }, []);
+
+  const allEmps = employees || [];
+  const totalPayroll = allEmps.reduce((s, e) => s + e.grand, 0);
+  const jobCounts = JOBS.map((j) => ({ job: j, count: allEmps.filter((e) => e.job === j).length }));
+
+  const displayEmps = useMemo(() => {
+    if (activeTab === "all") return allEmps;
+    return allEmps.filter((e) => e.job === activeTab);
+  }, [allEmps, activeTab]);
+
+  const FILE_CARDS = [
+    { key: "employees", icon: "👥", label: "ملف بيانات الموظفين", hint: "يحتوي شيت Data_Entry" },
+    { key: "attendance", icon: "📅", label: "ملف البصمة", hint: "حضور وانصراف شهري" },
+    { key: "completion", icon: "📁", label: "ملف الاستكمال", hint: "المطلوب والمنجز" },
+    { key: "doc_errors", icon: "❌", label: "ملف أخطاء الكومبليت", hint: "مراجعة الأخطاء" },
+  ];
+
+  return (
+    <>
+      <style>{css}</style>
+      <div className="app">
+        {/* HEADER */}
+        <div className="header">
+          <div className="header-logo">💼</div>
+          <div>
+            <div className="header-title">BodyFix Centers — Payroll Dashboard</div>
+            <div className="header-sub">نظام قسائم الرواتب الشهري</div>
+          </div>
+          <div className="header-spacer" />
+          {employees && (
+            <>
+              <span className="badge badge-green">✓ {allEmps.length} موظف</span>
+              <span className="badge badge-blue">v10</span>
+            </>
+          )}
+        </div>
+
+        {/* UPLOAD */}
+        {!employees && (
+          <div className="upload-zone">
+            <div style={{ textAlign: "center", marginBottom: 28 }}>
+              <div style={{ fontSize: 40, marginBottom: 8 }}>📂</div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>ارفع ملفات الرواتب</div>
+              <div style={{ color: T.muted, fontSize: 13, marginTop: 4 }}>سيتم حساب جميع البيانات تلقائياً من الملفات</div>
+            </div>
+            <div className="upload-grid">
+              {FILE_CARDS.map(({ key, icon, label, hint }) => (
+                <label key={key} className={`upload-card ${files[key] ? "done" : ""}`}>
+                  <input type="file" accept=".xlsx,.xls" onChange={handleFile(key)} />
+                  <div className="upload-icon">{files[key] ? "✅" : icon}</div>
+                  <div className="upload-label">{label}</div>
+                  <div className="upload-hint">{hint}</div>
+                  {fileNames[key] && <div className="upload-status">📎 {fileNames[key]}</div>}
+                </label>
+              ))}
+            </div>
+            {error && <div className="error-box">⚠️ {error}</div>}
+            <button className="run-btn" disabled={!canRun || loading} onClick={run}>
+              {loading ? "⏳ جاري المعالجة..." : canRun ? "⚡ احسب الرواتب" : "📂 ارفع الملفات الأربعة أولاً"}
+            </button>
+          </div>
+        )}
+
+        {/* LOADING */}
+        {loading && (
+          <div className="loading">
+            <div className="spinner" />
+            <div style={{ color: T.muted }}>جاري تحليل البيانات...</div>
+          </div>
+        )}
+
+        {/* DASHBOARD */}
+        {employees && !loading && (
+          <div className="dashboard">
+            {/* Download bar */}
+            <div className="dl-bar">
+              <button className="dl-btn dl-btn-green" onClick={() => exportToExcel(allEmps)}>⬇ تحميل كل الرواتب (Excel)</button>
+              <button className="dl-btn dl-btn-blue" onClick={() => setEmployees(null)}>🔄 ملفات جديدة</button>
+            </div>
+
+            {/* Stats */}
+            <div className="summary-grid">
+              <div className="stat-card" style={{ "--accent-color": T.gold }}>
+                <div className="stat-icon">💰</div>
+                <div className="stat-value">{(totalPayroll / 1000).toFixed(0)}K</div>
+                <div className="stat-label">إجمالي كشف الرواتب (ج.م)</div>
+              </div>
+              <div className="stat-card" style={{ "--accent-color": T.accent }}>
+                <div className="stat-icon">👥</div>
+                <div className="stat-value">{allEmps.length}</div>
+                <div className="stat-label">إجمالي الموظفين</div>
+              </div>
+              {jobCounts.filter((j) => j.count > 0).map(({ job, count }) => (
+                <div key={job} className="stat-card" style={{ "--accent-color": JOB_META[job].color }}>
+                  <div className="stat-icon">{JOB_META[job].icon}</div>
+                  <div className="stat-value">{count}</div>
+                  <div className="stat-label">{job}</div>
+                </div>
+              ))}
+              <div className="stat-card" style={{ "--accent-color": T.red }}>
+                <div className="stat-icon">⚠️</div>
+                <div className="stat-value">{allEmps.filter((e) => e.delayCount > 2).length}</div>
+                <div className="stat-label">موظفون بتأخير متكرر (&gt;2)</div>
+              </div>
+              <div className="stat-card" style={{ "--accent-color": T.green }}>
+                <div className="stat-icon">✓</div>
+                <div className="stat-value">{allEmps.filter((e) => e.attDays >= e.shifts).length}</div>
+                <div className="stat-label">موظفون بحضور كامل</div>
+              </div>
+            </div>
+
+            {/* Payroll by job bar */}
+            <div className="sec-hdr"><div className="sec-hdr-line" /><div className="sec-hdr-title">توزيع الرواتب حسب الوظيفة</div><div className="sec-hdr-line" /></div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 28 }}>
+              {JOBS.map((job) => {
+                const emps = allEmps.filter((e) => e.job === job);
+                if (!emps.length) return null;
+                const total = emps.reduce((s, e) => s + e.grand, 0);
+                const pct = totalPayroll > 0 ? (total / totalPayroll) * 100 : 0;
+                const meta = JOB_META[job];
+                return (
+                  <div key={job} style={{ background: T.card, borderRadius: 12, padding: "14px 18px", border: `1px solid ${T.border}` }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, alignItems: "center" }}>
+                      <span style={{ fontWeight: 700, fontSize: 14 }}>{meta.icon} {job} <span style={{ color: T.muted, fontWeight: 400 }}>({emps.length} موظف)</span></span>
+                      <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 800, color: meta.color, fontSize: 15 }}>{fmt(total)}</span>
+                    </div>
+                    <div className="progress-wrap">
+                      <div className="progress-bar" style={{ width: `${pct}%`, background: meta.color }} />
+                    </div>
+                    <div style={{ textAlign: "left", fontSize: 11, color: T.muted, marginTop: 4 }}>{pct.toFixed(1)}% من الإجمالي</div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Tabs */}
+            <div className="sec-hdr"><div className="sec-hdr-line" /><div className="sec-hdr-title">تفاصيل الموظفين</div><div className="sec-hdr-line" /></div>
+            <div className="tabs">
+              <div className={`tab ${activeTab === "all" ? "active" : ""}`} style={{ "--tab-color": T.accent }} onClick={() => setActiveTab("all")}>
+                🗂 الكل <span className="tab-count">{allEmps.length}</span>
+              </div>
+              {JOBS.map((job) => {
+                const count = allEmps.filter((e) => e.job === job).length;
+                if (!count) return null;
+                return (
+                  <div key={job} className={`tab ${activeTab === job ? "active" : ""}`} style={{ "--tab-color": JOB_META[job].color }} onClick={() => setActiveTab(job)}>
+                    {JOB_META[job].icon} {JOB_META[job].short} <span className="tab-count">{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Table */}
+            {activeTab === "all" ? (
+              JOBS.map((job) => (
+                <JobTable key={job} employees={allEmps} job={job} expandedRows={expandedRows} toggleRow={toggleRow} />
+              ))
+            ) : (
+              <JobTable employees={allEmps} job={activeTab} expandedRows={expandedRows} toggleRow={toggleRow} />
+            )}
+
+            {/* Per-employee download */}
+            <div className="sec-hdr"><div className="sec-hdr-line" /><div className="sec-hdr-title">تحميل قسيمة فردية</div><div className="sec-hdr-line" /></div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 32 }}>
+              {displayEmps.map((emp) => (
+                <button key={emp.name} className="dl-btn dl-btn-gold" onClick={() => exportSingleEmployee(emp)}>
+                  {JOB_META[emp.job]?.icon} {emp.name.split(" ").slice(0, 2).join(" ")} — {fmt(emp.grand)}
+                </button>
+              ))}
+            </div>
+
+            {/* Grand total footer */}
+            <div style={{ background: "linear-gradient(135deg, #0D1B2E, #111827)", border: `1px solid ${T.border}`, borderRadius: 16, padding: "24px 28px", display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 40 }}>
+              <div>
+                <div style={{ fontSize: 13, color: T.muted, marginBottom: 4 }}>🏆 إجمالي كشف الرواتب</div>
+                <div style={{ fontSize: 12, color: T.muted }}>{allEmps.length} موظف — جميع الأقسام</div>
+              </div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 28, fontWeight: 800, color: T.gold, textShadow: `0 0 20px ${T.gold}40` }}>
+                {fmt(totalPayroll)}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
